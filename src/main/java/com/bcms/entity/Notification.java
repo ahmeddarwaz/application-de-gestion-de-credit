@@ -36,5 +36,5 @@ public class Notification extends BaseEntity {
     private String type;
 
     @Column(name = "is_read", nullable = false)
-    private boolean isRead;
+    private boolean read;
 }
