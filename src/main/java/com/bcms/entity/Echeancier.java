@@ -1,6 +1,7 @@
 package com.bcms.entity;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
@@ -29,7 +30,7 @@ public class Echeancier extends BaseEntity {
      * Owning side of the 1:1 with Credit — echeancier.credit_id FK references credit(id).
      * UNIQUE constraint on credit_id (V1 migration) enforces one schedule per credit.
      */
-    @OneToOne
+    @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "credit_id", nullable = false, unique = true)
     private Credit credit;
 
