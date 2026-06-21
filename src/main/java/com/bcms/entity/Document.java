@@ -44,6 +44,6 @@ public class Document extends BaseEntity {
      * Inverse side of the 1:1 relationship — DocumentContent holds the FK (document_id).
      * The UNIQUE constraint on document_content.document_id (V1 migration) enforces 1:1 at DB level.
      */
-    @OneToOne(mappedBy = "document")
+    @OneToOne(mappedBy = "document", fetch = FetchType.LAZY)
     private DocumentContent content;
 }
