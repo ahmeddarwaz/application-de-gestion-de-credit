@@ -1,0 +1,32 @@
+# Compiled output
+target/
+
+# IDE files
+.idea/
+*.iml
+.vscode/
+*.classpath
+*.project
+*.settings/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Spring Boot
+*.jar
+*.war
+*.ear
+
+# Environment / secrets — never commit actual credentials
+application-dev.yml
+application-prod.yml
+.env
+*.env
+
+# Logs
+logs/
+*.log
+
+# Maven wrapper
+!.mvn/wrapper/maven-wrapper.jar

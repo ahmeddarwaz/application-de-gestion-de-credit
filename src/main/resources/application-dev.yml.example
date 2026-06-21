@@ -1,0 +1,30 @@
+# application-dev.yml — LOCAL DEVELOPMENT PROFILE
+# Copy this file to application-dev.yml and fill in your local values.
+# application-dev.yml is .gitignored and must NEVER be committed.
+#
+# Environment variables (set in your shell or IDE run config):
+#   DB_URL      — JDBC URL  (default: jdbc:postgresql://localhost:5432/bcms_db)
+#   DB_USER     — DB user   (default: bcms_user)
+#   DB_PASSWORD — DB pass   (default: bcms_password)
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/bcms_db}
+    username: ${DB_USER:bcms_user}
+    password: ${DB_PASSWORD:bcms_password}
+    hikari:
+      maximum-pool-size: 10
+      max-lifetime: 1680000
+      connection-timeout: 30000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        use_sql_comments: true
+    open-in-view: false
+  flyway:
+    enabled: true
+    baseline-on-migrate: false

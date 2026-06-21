@@ -1,8 +1,8 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/bcms_db
-    username: bcms_user
-    password: bcms_password
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/bcms_db}
+    username: ${DB_USER:bcms_user}
+    password: ${DB_PASSWORD:bcms_password}
     hikari:
       maximum-pool-size: 10
       max-lifetime: 1680000
