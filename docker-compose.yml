@@ -10,6 +10,11 @@ services:
     volumes:
       - bcms_pgdata:/var/lib/postgresql/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bcms_user -d bcms_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   bcms_pgdata:
