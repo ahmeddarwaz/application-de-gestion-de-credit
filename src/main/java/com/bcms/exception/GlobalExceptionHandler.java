@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -20,6 +21,11 @@ import java.util.Map;
  *  2. ConstraintViolationException    → 400 (constraint violations at method/param level)
  *  3. Exception                       → 500 with no stack trace in response body (T-03-01, TECH-02)
  *
+ * All handlers return ResponseEntity<ProblemDetail> to ensure the HTTP response
+ * status line matches the status field in the ProblemDetail body. Without the
+ * ResponseEntity wrapper, Spring MVC uses its default status (200 OK) regardless
+ * of the ProblemDetail.status field value, silently breaking HTTP status semantics.
+ *
  * Domain-specific @ExceptionHandler methods are added in later phases.
  * All imports are jakarta.* (never javax.*).
  */
@@ -34,7 +40,7 @@ public class GlobalExceptionHandler {
      * the ProblemDetail via setProperty("violations", ...) (D-06, TECH-01).
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
+    public ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException ex) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST, "Validation failed");
 
@@ -43,7 +49,7 @@ public class GlobalExceptionHandler {
                 .forEach(fe -> violations.put(fe.getField(), fe.getDefaultMessage()));
 
         pd.setProperty("violations", violations);
-        return pd;
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(pd);
     }
 
     /**
@@ -52,9 +58,10 @@ public class GlobalExceptionHandler {
      * Import is jakarta.validation.ConstraintViolationException (never javax).
      */
     @ExceptionHandler(ConstraintViolationException.class)
-    public ProblemDetail handleConstraint(ConstraintViolationException ex) {
-        return ProblemDetail.forStatusAndDetail(
+    public ResponseEntity<ProblemDetail> handleConstraint(ConstraintViolationException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(pd);
     }
 
     /**
@@ -63,9 +70,10 @@ public class GlobalExceptionHandler {
      * This prevents stack traces from leaking internal details to API consumers (T-03-01).
      */
     @ExceptionHandler(Exception.class)
-    public ProblemDetail handleGeneric(Exception ex) {
+    public ResponseEntity<ProblemDetail> handleGeneric(Exception ex) {
         log.error("Unhandled exception: {}", ex.getMessage(), ex);
-        return ProblemDetail.forStatusAndDetail(
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(pd);
     }
 }
