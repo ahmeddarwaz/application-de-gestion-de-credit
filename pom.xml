@@ -134,6 +134,15 @@
             <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- Spring Security Test — @WithMockUser, SecurityMockMvcRequestPostProcessors -->
+        <!-- Required for AuthControllerSecurityTest (AUTH-03, TECH-08) -->
+        <!-- Version managed by Spring Boot 3.5 BOM — no explicit version needed -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

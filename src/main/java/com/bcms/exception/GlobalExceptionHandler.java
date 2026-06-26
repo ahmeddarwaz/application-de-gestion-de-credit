@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -18,9 +19,17 @@ import java.util.Map;
  *
  * Handlers:
  *  1. BcmsException                   → 409 Conflict (duplicate email, business rule violations)
- *  2. MethodArgumentNotValidException → 400 with field-level violations map (D-06, TECH-01)
- *  3. ConstraintViolationException    → 400 (constraint violations at method/param level)
- *  4. Exception                       → 500 with no stack trace in response body (T-03-01, TECH-02)
+ *  2. AccessDeniedException           → 403 Forbidden (method-level @PreAuthorize violations)
+ *  3. MethodArgumentNotValidException → 400 with field-level violations map (D-06, TECH-01)
+ *  4. ConstraintViolationException    → 400 (constraint violations at method/param level)
+ *  5. Exception                       → 500 with no stack trace in response body (T-03-01, TECH-02)
+ *
+ * Note on AccessDeniedException (handler #2):
+ *   Filter-chain level 403s (no valid auth) are handled by JwtAccessDeniedHandler (D-11).
+ *   Method-level 403s from @PreAuthorize("hasRole('CHARGE')") propagate through DispatcherServlet
+ *   and reach this handler BEFORE ExceptionTranslationFilter can intercept them (because the
+ *   response may already be committed by the time it re-enters the filter chain). This handler
+ *   ensures @PreAuthorize violations produce 403 instead of 500 (AUTH-03, TECH-08).
  *
  * All handlers return ResponseEntity<ProblemDetail> to ensure the HTTP response
  * status line matches the status field in the ProblemDetail body. Without the
@@ -48,6 +57,24 @@ public class GlobalExceptionHandler {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT, ex.getMessage());
         return ResponseEntity.status(HttpStatus.CONFLICT).body(pd);
+    }
+
+    /**
+     * Handles AccessDeniedException from @PreAuthorize method-level security.
+     *
+     * When @PreAuthorize("hasRole('CHARGE')") denies a ROLE_CLIENT user, Spring Security
+     * throws AccessDeniedException via AOP. This exception propagates through the controller
+     * invocation chain to DispatcherServlet's exception resolver, which invokes this handler
+     * BEFORE ExceptionTranslationFilter can intercept it (the response may be committed).
+     *
+     * Returns 403 Forbidden with a safe fixed message — no role or permission details leaked.
+     * Mirrors the JwtAccessDeniedHandler ProblemDetail shape for filter-chain 403s (D-11).
+     */
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.FORBIDDEN, "Insufficient permissions");
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(pd);
     }
 
     /**
