@@ -9,3 +9,10 @@ management:
     web:
       exposure:
         include: health,info
+
+# JWT configuration — D-09: prod requires JWT_SECRET env var (no inline default).
+# App fails fast on startup if JWT_SECRET is absent or shorter than 256 bits
+# (validated in JwtTokenProvider @PostConstruct init()).
+jwt:
+  secret: ${JWT_SECRET}
+  expiration-seconds: 1800

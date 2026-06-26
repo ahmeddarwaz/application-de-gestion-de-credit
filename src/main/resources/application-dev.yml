@@ -19,3 +19,9 @@ spring:
   flyway:
     enabled: true
     baseline-on-migrate: false
+
+# JWT configuration — D-08: fixed Base64-encoded 256-bit dev key (safe for local dev only).
+# Production profile overrides this with ${JWT_SECRET} env var (see application.yml + D-09).
+jwt:
+  secret: ZGV2LXNlY3JldC1rZXktdGhhdC1pcy1hdC1sZWFzdC0yNTYtYml0cy1sb25nXw==
+  expiration-seconds: 1800

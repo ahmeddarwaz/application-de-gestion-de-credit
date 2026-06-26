@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:bcms_test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    open-in-view: false
+  flyway:
+    enabled: false
+
+# JWT test configuration — short expiry (5s) enables expired-token test cases
+# without requiring long waits or Thread.sleep() in tests.
+# This test profile is loaded by @ActiveProfiles("test") in integration tests.
+jwt:
+  secret: dGVzdC1zZWNyZXQta2V5LXRoYXQtaXMtYXQtbGVhc3QtMjU2LWJpdHMtbG9uZw==
+  expiration-seconds: 5

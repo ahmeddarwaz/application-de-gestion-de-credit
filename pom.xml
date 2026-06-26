@@ -125,6 +125,15 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+
+        <!-- H2 in-memory database for test profile (application-test.yml) -->
+        <!-- Required by @DataJpaTest and @SpringBootTest with test profile -->
+        <!-- Phase 2: no BLOB tests so H2 is acceptable (CLAUDE.md: H2 ok for non-BLOB tests) -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>
