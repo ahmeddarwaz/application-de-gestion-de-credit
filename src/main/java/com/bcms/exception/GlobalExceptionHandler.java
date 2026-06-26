@@ -16,23 +16,39 @@ import java.util.Map;
 /**
  * Global exception handler returning RFC 7807 ProblemDetail for all errors (D-05).
  *
- * Three handlers in Phase 1:
- *  1. MethodArgumentNotValidException → 400 with field-level violations map (D-06, TECH-01)
- *  2. ConstraintViolationException    → 400 (constraint violations at method/param level)
- *  3. Exception                       → 500 with no stack trace in response body (T-03-01, TECH-02)
+ * Handlers:
+ *  1. BcmsException                   → 409 Conflict (duplicate email, business rule violations)
+ *  2. MethodArgumentNotValidException → 400 with field-level violations map (D-06, TECH-01)
+ *  3. ConstraintViolationException    → 400 (constraint violations at method/param level)
+ *  4. Exception                       → 500 with no stack trace in response body (T-03-01, TECH-02)
  *
  * All handlers return ResponseEntity<ProblemDetail> to ensure the HTTP response
  * status line matches the status field in the ProblemDetail body. Without the
  * ResponseEntity wrapper, Spring MVC uses its default status (200 OK) regardless
  * of the ProblemDetail.status field value, silently breaking HTTP status semantics.
  *
- * Domain-specific @ExceptionHandler methods are added in later phases.
  * All imports are jakarta.* (never javax.*).
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /**
+     * Handles BcmsException — domain business rule violations mapped to 409 Conflict.
+     *
+     * 409 is used for duplicate-email registration (T-02-15) — the email already exists,
+     * which is a resource conflict, not a validation error. Future BcmsException subtypes
+     * may override the status in their own handlers.
+     *
+     * Safe message: BcmsException.getMessage() is authored by the application (not user input).
+     */
+    @ExceptionHandler(BcmsException.class)
+    public ResponseEntity<ProblemDetail> handleBcmsException(BcmsException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(pd);
+    }
 
     /**
      * Handles @Valid / @Validated failures on @RequestBody.
