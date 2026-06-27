@@ -1,5 +1,6 @@
 package com.bcms.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -16,23 +17,26 @@ import org.springframework.security.crypto.password.PasswordEncoder;
  * Spring can satisfy the PasswordEncoder dependency from PasswordConfig independently of
  * SecurityConfig initialization (RESEARCH Pitfall 4, AUTH-04).
  *
- * Work factor 12 is used (AUTH-04). NOT DelegatingPasswordEncoder — Phase 1 schema stores
- * raw BCrypt hashes without the {bcrypt} prefix, so the delegating encoder would fail to
- * match them.
+ * Work factor: 12 in production (AUTH-04), overridden to 10 in the dev profile via
+ * application-dev.yml to avoid multi-second BCrypt delays during startup seeding.
+ * NOT DelegatingPasswordEncoder — Phase 1 schema stores raw BCrypt hashes without the
+ * {bcrypt} prefix, so the delegating encoder would fail to match them.
  */
 @Configuration
 public class PasswordConfig {
 
+    @Value("${bcrypt.strength:12}")
+    private int bcryptStrength;
+
     /**
-     * BCrypt password encoder at work factor 12.
+     * BCrypt password encoder.
      *
-     * Work factor 12 satisfies AUTH-04 security requirement (adaptive, salted hashing).
+     * Strength is 12 by default (AUTH-04 requirement). The dev profile overrides it to 10
+     * via bcrypt.strength in application-dev.yml to keep startup seeding fast on dev machines.
      * Isolated here to avoid circular dependency with SecurityConfig (RESEARCH Pitfall 4).
-     *
-     * @return BCryptPasswordEncoder with strength 12
      */
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder(12);
+        return new BCryptPasswordEncoder(bcryptStrength);
     }
 }

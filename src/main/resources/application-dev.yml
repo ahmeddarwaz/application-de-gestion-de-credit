@@ -25,3 +25,8 @@ spring:
 jwt:
   secret: ZGV2LXNlY3JldC1rZXktdGhhdC1pcy1hdC1sZWFzdC0yNTYtYml0cy1sb25nXw==
   expiration-seconds: 1800
+
+# BCrypt work factor — reduced to 10 in dev to keep startup seeding fast.
+# Production default (application.yml) uses 12 (AUTH-04).
+bcrypt:
+  strength: 10
