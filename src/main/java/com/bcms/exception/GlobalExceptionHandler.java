@@ -44,6 +44,21 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     /**
+     * Handles ResourceNotFoundException — entity not found, mapped to 404 Not Found.
+     *
+     * Declared BEFORE handleBcmsException so Spring MVC resolves this more-specific
+     * subtype handler before the BcmsException → 409 catch-all. Without this handler,
+     * ResourceNotFoundException would inherit the 409 mapping from its supertype
+     * (RESEARCH Pitfall 2). Safe message: authored by the application, not user input.
+     */
+    @ExceptionHandler(ResourceNotFoundException.class)
+    public ResponseEntity<ProblemDetail> handleNotFound(ResourceNotFoundException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(pd);
+    }
+
+    /**
      * Handles BcmsException — domain business rule violations mapped to 409 Conflict.
      *
      * 409 is used for duplicate-email registration (T-02-15) — the email already exists,
