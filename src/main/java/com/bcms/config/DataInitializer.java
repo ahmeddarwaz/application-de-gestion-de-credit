@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
  * events, which includes Flyway's FlywayMigrationInitializer (RESEARCH Pitfall 5).
  *
  * Seeds (D-03):
- *  - admin@bcms.com   (ROLE_CHARGE — admin persona, D-02)
+ *  - admin@bcms.com    (ROLE_ADMIN — administrator, promoted by V4 migration, D-02)
  *  - advisor1@bcms.com (ROLE_CHARGE)
  *  - advisor2@bcms.com (ROLE_CHARGE)
  *  - client1@bcms.com  (ROLE_CLIENT, fullName: Claire Leroy)
@@ -61,14 +61,40 @@ public class DataInitializer implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        // D-03: 1 admin advisor + 2 advisors + 3 clients
+        // D-03: 1 admin + 2 advisors + 3 clients
         // D-05: raw passwords in comments only — stored as BCrypt hashes
-        seedAdvisor("admin@bcms.com",    "Admin@123");    // D-02: admin persona = ROLE_CHARGE
+        seedAdmin("admin@bcms.com",      "Admin@123");    // D-02: admin persona = ROLE_ADMIN (Phase 3)
         seedAdvisor("advisor1@bcms.com", "Advisor@123");
         seedAdvisor("advisor2@bcms.com", "Advisor@123");
         seedClient("client1@bcms.com",   "Client@123",   "Claire Leroy");
         seedClient("client2@bcms.com",   "Client@123",   "David Morin");
         seedClient("client3@bcms.com",   "Client@123",   "Eva Blanc");
+    }
+
+    /**
+     * Seed the administrator account if not already present (D-02, Phase 3).
+     *
+     * admin@bcms.com is a ChargeClientele sub-row with ROLE_ADMIN — it stays a
+     * charge_clientele table row so the V4 migration needs no schema change.
+     * On existing DBs, V4 UPDATE promotes the existing ROLE_CHARGE row to ROLE_ADMIN
+     * before this method runs; the idempotency guard then skips the save.
+     * On fresh DBs, the UPDATE is a no-op (0 rows) and this method creates the row.
+     *
+     * @param email       admin's login email
+     * @param rawPassword plain-text password (only in code comments — BCrypt-encoded before save)
+     */
+    private void seedAdmin(String email, String rawPassword) {
+        // D-04: idempotency guard — skip if already seeded (or promoted by V4)
+        if (utilisateurRepository.findByEmail(email).isPresent()) {
+            log.debug("Seed skip (admin already exists): {}", email);
+            return;
+        }
+        ChargeClientele admin = new ChargeClientele();
+        admin.setEmail(email);
+        admin.setPassword(passwordEncoder.encode(rawPassword)); // AUTH-04: BCrypt factor 12
+        admin.setRole(Role.ROLE_ADMIN);   // D-02: admin is ROLE_ADMIN from Phase 3 onward
+        utilisateurRepository.save(admin);
+        log.info("Seeded admin: {}", email);
     }
 
     /**
