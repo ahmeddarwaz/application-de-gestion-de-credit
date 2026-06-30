@@ -18,11 +18,16 @@ import java.util.Map;
  * Global exception handler returning RFC 7807 ProblemDetail for all errors (D-05).
  *
  * Handlers:
- *  1. BcmsException                   → 409 Conflict (duplicate email, business rule violations)
- *  2. AccessDeniedException           → 403 Forbidden (method-level @PreAuthorize violations)
- *  3. MethodArgumentNotValidException → 400 with field-level violations map (D-06, TECH-01)
- *  4. ConstraintViolationException    → 400 (constraint violations at method/param level)
- *  5. Exception                       → 500 with no stack trace in response body (T-03-01, TECH-02)
+ *  1. ResourceNotFoundException           → 404 Not Found (entity not found)
+ *  2. UnprocessableEntityException        → 422 Unprocessable Entity (simulation bounds, Phase 4 D-02)
+ *  3. IllegalStatusTransitionException    → 422 Unprocessable Entity (status machine violations, D-08)
+ *  4. DocumentValidationException         → 400 Bad Request (MIME/extension/size violations, D-11/D-12)
+ *  5. MaxUploadSizeExceededException      → 400 Bad Request (servlet-layer file size guard, D-12)
+ *  6. BcmsException                       → 409 Conflict (duplicate email, business rule violations)
+ *  7. AccessDeniedException               → 403 Forbidden (method-level @PreAuthorize violations)
+ *  8. MethodArgumentNotValidException     → 400 with field-level violations map (D-06, TECH-01)
+ *  9. ConstraintViolationException        → 400 (constraint violations at method/param level)
+ * 10. Exception                           → 500 with no stack trace in response body (T-03-01, TECH-02)
  *
  * Note on AccessDeniedException (handler #2):
  *   Filter-chain level 403s (no valid auth) are handled by JwtAccessDeniedHandler (D-11).
@@ -56,6 +61,71 @@ public class GlobalExceptionHandler {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND, ex.getMessage());
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(pd);
+    }
+
+    /**
+     * Handles UnprocessableEntityException — simulation bounds violations and general 422 cases.
+     *
+     * Declared BEFORE handleBcmsException so Spring MVC resolves this more-specific
+     * subtype handler before the BcmsException → 409 catch-all.
+     *
+     * Phase 4 uses: D-02 simulation amount/duration bounds, T-04-01, T-04-02.
+     */
+    @ExceptionHandler(UnprocessableEntityException.class)
+    public ResponseEntity<ProblemDetail> handleUnprocessable(UnprocessableEntityException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(pd);
+    }
+
+    /**
+     * Handles IllegalStatusTransitionException — loan request status machine violations.
+     *
+     * Declared BEFORE handleBcmsException so Spring MVC resolves this more-specific
+     * subtype handler before the BcmsException → 409 catch-all.
+     *
+     * Phase 4: only EN_ATTENTE → EN_ANALYSE is a valid advisor transition (D-08).
+     * Any other transition throws IllegalStatusTransitionException → 422.
+     */
+    @ExceptionHandler(IllegalStatusTransitionException.class)
+    public ResponseEntity<ProblemDetail> handleIllegalTransition(IllegalStatusTransitionException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(pd);
+    }
+
+    /**
+     * Handles DocumentValidationException — MIME type, extension, or file size violations.
+     *
+     * Declared BEFORE handleBcmsException so Spring MVC resolves this more-specific
+     * subtype handler before the BcmsException → 409 catch-all.
+     *
+     * Phase 4: D-11 (MIME + extension check), D-12 (service-layer size check), D-14 (IOException wrap).
+     */
+    @ExceptionHandler(DocumentValidationException.class)
+    public ResponseEntity<ProblemDetail> handleDocumentValidation(DocumentValidationException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST, ex.getMessage());
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(pd);
+    }
+
+    /**
+     * Handles MaxUploadSizeExceededException — servlet-layer file size guard (D-12).
+     *
+     * When the multipart request exceeds spring.servlet.multipart.max-file-size (10 MB),
+     * Spring Boot's embedded Tomcat throws MaxUploadSizeExceededException before the
+     * service-layer check runs. This handler returns 400 with a safe fixed message so
+     * clients receive a structured ProblemDetail instead of an HTML error page.
+     *
+     * Safe message: fixed text authored by the application — no servlet internals echoed
+     * back to the caller (T-04-03).
+     */
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ProblemDetail> handleMaxUploadSize(
+            org.springframework.web.multipart.MaxUploadSizeExceededException ex) {
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST, "File size exceeds the maximum allowed limit (10 MB)");
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(pd);
     }
 
     /**
