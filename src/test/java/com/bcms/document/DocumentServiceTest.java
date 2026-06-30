@@ -64,9 +64,9 @@ class DocumentServiceTest {
     @Test
     void upload_disallowedMimeType_throwsDocumentValidationException() {
         MultipartFile file = mock(MultipartFile.class);
-        when(file.getContentType()).thenReturn("text/plain");
-        when(file.getOriginalFilename()).thenReturn("document.pdf");
         when(file.getSize()).thenReturn(1024L);
+        when(file.getContentType()).thenReturn("text/plain");
+        // no stub for getOriginalFilename — exception is thrown at MIME check before filename is read
 
         assertThatThrownBy(() -> documentService.upload(1L, 10L, file))
                 .isInstanceOf(DocumentValidationException.class)
