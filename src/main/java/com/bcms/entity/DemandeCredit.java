@@ -58,4 +58,12 @@ public class DemandeCredit extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     private Status status;
+
+    /**
+     * Reason provided by the advisor when a loan request is refused (REFUSEE status).
+     * Nullable — only populated on rejection; null for all other statuses.
+     * Maps to rejection_reason VARCHAR(2000) added by V5 migration.
+     */
+    @Column(name = "rejection_reason")
+    private String rejectionReason;
 }
