@@ -193,7 +193,7 @@ public class DemandeCreditController {
             @PathVariable Long id,
             @Valid @RequestBody ChangeStatusRequest body) {
         return ResponseEntity.ok(
-                demandeCreditService.changeStatus(advisor.getId(), id, body.getStatus()));
+                demandeCreditService.changeStatus(advisor.getId(), id, body.getStatus(), null));
     }
 
     /**

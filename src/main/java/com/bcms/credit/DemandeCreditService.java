@@ -11,30 +11,36 @@ import com.bcms.credit.mapper.DemandeCreditMapper;
 import com.bcms.entity.ChargeClientele;
 import com.bcms.entity.Client;
 import com.bcms.entity.Commentaire;
+import com.bcms.entity.Credit;
 import com.bcms.entity.DemandeCredit;
 import com.bcms.entity.LoanType;
 import com.bcms.entity.Notification;
 import com.bcms.exception.IllegalStatusTransitionException;
 import com.bcms.exception.ResourceNotFoundException;
+import com.bcms.exception.UnprocessableEntityException;
 import com.bcms.loantype.LoanTypeRepository;
+import com.bcms.repayment.CreditRepository;
+import com.bcms.repayment.RepaymentScheduleService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * Service for the full loan request lifecycle (DEMANDE-01 through DEMANDE-09).
+ * Service for the full loan request lifecycle (DEMANDE-01 through DEMANDE-09, APPROBATION-01 through APPROBATION-05).
  *
  * Security model:
  *  - Client methods scope results to the authenticated client's own requests.
  *    Non-owned requests return 404 (not 403) to hide existence (T-04-04, D-05).
  *  - Advisor methods scope results to requests from the advisor's assigned clients
  *    via the join path: DemandeCredit → client → chargeClientele.id = advisorId.
- *    Non-scoped requests return 404 (T-04-05).
+ *    Non-scoped requests return 404 (T-04-05, T-05-04).
  *
  * Transaction strategy (OSIV OFF — spring.jpa.open-in-view=false):
  *  - All write methods: @Transactional (default propagation REQUIRED)
@@ -43,13 +49,19 @@ import java.util.stream.Collectors;
  *    so that LAZY associations (client, loanType) can be accessed without
  *    LazyInitializationException (RESEARCH Pitfall 2, Pattern 2).
  *
- * Notification atomicity (NOTIF-02, DEMANDE-09):
+ * Notification atomicity (NOTIF-02, DEMANDE-09, APPROBATION-04):
  *  - notificationRepository.save() is called inside changeStatus() —
- *    the same @Transactional method as the status update.
+ *    the same @Transactional method as the status update and Credit creation.
  *  - Same propagation = REQUIRED guarantees: if the status change rolls back,
  *    the notification also rolls back (no phantom notifications).
  *
- * Constructor injection — no @Autowired field injection (CLAUDE.md).
+ * Phase 5 state machine (APPROBATION-01 through APPROBATION-05):
+ *  - EN_ATTENTE → EN_ANALYSE: Phase 4 path (advisor reviews the request)
+ *  - EN_ANALYSE → VALIDEE: approval path — creates Credit + Echeancier atomically
+ *  - EN_ANALYSE → REFUSEE: rejection path — stores rejectionReason (mandatory)
+ *  - any other combination: throws IllegalStatusTransitionException (422)
+ *
+ * Constructor injection only — no @Autowired field injection (CLAUDE.md).
  * All imports are jakarta.* / Spring namespaces (never javax.*).
  */
 @Service
@@ -62,6 +74,8 @@ public class DemandeCreditService {
     private final LoanTypeRepository loanTypeRepository;
     private final DemandeCreditMapper demandeCreditMapper;
     private final ClientRepository clientRepository;
+    private final CreditRepository creditRepository;
+    private final RepaymentScheduleService repaymentScheduleService;
 
     public DemandeCreditService(
             DemandeCreditRepository demandeCreditRepository,
@@ -70,7 +84,9 @@ public class DemandeCreditService {
             ChargeClienteleRepository chargeClienteleRepository,
             LoanTypeRepository loanTypeRepository,
             DemandeCreditMapper demandeCreditMapper,
-            ClientRepository clientRepository) {
+            ClientRepository clientRepository,
+            CreditRepository creditRepository,
+            RepaymentScheduleService repaymentScheduleService) {
         this.demandeCreditRepository = demandeCreditRepository;
         this.commentaireRepository = commentaireRepository;
         this.notificationRepository = notificationRepository;
@@ -78,6 +94,8 @@ public class DemandeCreditService {
         this.loanTypeRepository = loanTypeRepository;
         this.demandeCreditMapper = demandeCreditMapper;
         this.clientRepository = clientRepository;
+        this.creditRepository = creditRepository;
+        this.repaymentScheduleService = repaymentScheduleService;
     }
 
     // ─── CLIENT OPERATIONS ────────────────────────────────────────────────────
@@ -184,49 +202,94 @@ public class DemandeCreditService {
     }
 
     /**
-     * Change the status of a loan request (DEMANDE-06, DEMANDE-07, DEMANDE-09, D-08, D-09).
+     * Change the status of a loan request (DEMANDE-06, DEMANDE-07, DEMANDE-09, APPROBATION-01 through APPROBATION-05).
      *
-     * Status machine: only EN_ATTENTE → EN_ANALYSE is valid in Phase 4.
-     * Any other combination (source or target) throws IllegalStatusTransitionException → 422.
+     * State machine (Phase 4 + Phase 5):
+     *  - EN_ATTENTE → EN_ANALYSE: advisor moves request into review (Phase 4 path). rejectionReason ignored.
+     *  - EN_ANALYSE → VALIDEE:   approval — creates Credit and Echeancier atomically in this transaction.
+     *                             annualRate sourced from LoanType.defaultRate (D-01).
+     *                             loanType snapshot from LoanType.label (D-02).
+     *                             totalCost set from repaymentScheduleService.generate() return value.
+     *  - EN_ANALYSE → REFUSEE:   rejection — rejectionReason MUST be non-null and non-blank (422 otherwise).
+     *                             Stores reason on demand; does NOT create a Credit.
+     *  - any other combination:  throws IllegalStatusTransitionException → 422.
      *
      * Scope check: the request's client must be assigned to the advisor identified by advisorId.
-     * If not, returns 404 (not 403) to hide request existence (T-04-05).
+     * If not, returns 404 (not 403) to hide request existence (T-04-05, T-05-04).
      *
      * Notification: createStatusChangeNotification() is called in the same @Transactional
-     * method — atomicity with the status update is guaranteed (NOTIF-02, DEMANDE-09).
+     * method — atomicity with the status update is guaranteed (NOTIF-02, APPROBATION-04).
      *
-     * @param advisorId  the authenticated advisor's ID
-     * @param requestId  the request to update (untrusted path parameter)
-     * @param newStatus  the target status (only EN_ANALYSE is valid from EN_ATTENTE)
+     * @param advisorId       the authenticated advisor's ID
+     * @param requestId       the request to update (untrusted path parameter)
+     * @param newStatus       the target status
+     * @param rejectionReason required for REFUSEE; ignored (null) for other transitions
      * @return updated DemandeCreditResponse with the new status
      * @throws ResourceNotFoundException         if not found or not in advisor's portfolio (404-not-403)
-     * @throws IllegalStatusTransitionException  if the transition is not EN_ATTENTE → EN_ANALYSE (422)
+     * @throws IllegalStatusTransitionException  if the (current, newStatus) pair is not a valid transition (422)
+     * @throws UnprocessableEntityException      if newStatus is REFUSEE and rejectionReason is null or blank (422)
      */
     @Transactional
     public DemandeCreditResponse changeStatus(
-            Long advisorId, Long requestId, DemandeCredit.Status newStatus) {
+            Long advisorId, Long requestId, DemandeCredit.Status newStatus, String rejectionReason) {
 
         DemandeCredit demand = demandeCreditRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Loan request not found: " + requestId));
 
-        // Scope check: advisor can only modify requests of their assigned clients (T-04-05)
+        // Scope check: advisor can only modify requests of their assigned clients (T-04-05, T-05-04)
         if (!demand.getClient().getChargeClientele().getId().equals(advisorId)) {
             throw new ResourceNotFoundException("Loan request not found: " + requestId);
         }
 
-        // Phase 4 status machine: only EN_ATTENTE → EN_ANALYSE (D-08, DEMANDE-07)
         DemandeCredit.Status current = demand.getStatus();
-        if (current != DemandeCredit.Status.EN_ATTENTE
-                || newStatus != DemandeCredit.Status.EN_ANALYSE) {
+
+        if (current == DemandeCredit.Status.EN_ATTENTE
+                && newStatus == DemandeCredit.Status.EN_ANALYSE) {
+            // Phase 4 path: advisor moves request into review — no Credit created
+            demand.setStatus(newStatus);
+
+        } else if (current == DemandeCredit.Status.EN_ANALYSE
+                && newStatus == DemandeCredit.Status.VALIDEE) {
+            // Phase 5 approval path (APPROBATION-01, APPROBATION-02, APPROBATION-05)
+            // LoanType is LAZY — safe inside this @Transactional method (OSIV OFF)
+            LoanType loanType = demand.getLoanType();
+            OffsetDateTime startDate = OffsetDateTime.now(ZoneOffset.UTC);
+
+            Credit credit = new Credit();
+            credit.setDemandeCredit(demand);
+            credit.setLoanType(loanType.getLabel());            // D-02: VARCHAR snapshot of label at approval time
+            credit.setPrincipalAmount(demand.getAmount());
+            credit.setAnnualRate(loanType.getDefaultRate());    // D-01: sourced from LoanType.defaultRate
+            credit.setStartDate(startDate);
+            credit.setTotalInstallments(demand.getDurationMonths());
+            credit.setTotalCost(BigDecimal.ZERO);               // placeholder; updated after generate()
+            creditRepository.save(credit);                      // first save: get PK for Echeancier FK
+
+            BigDecimal totalCost = repaymentScheduleService.generate(credit); // runs in same TX (REQUIRED)
+            credit.setTotalCost(totalCost);
+            creditRepository.save(credit);                      // second save: persist final totalCost
+
+            demand.setStatus(newStatus);
+
+        } else if (current == DemandeCredit.Status.EN_ANALYSE
+                && newStatus == DemandeCredit.Status.REFUSEE) {
+            // Phase 5 rejection path (APPROBATION-03)
+            // Guard: rejectionReason is mandatory BEFORE any persistence (T-05-05)
+            if (rejectionReason == null || rejectionReason.isBlank()) {
+                throw new UnprocessableEntityException("Rejection reason is mandatory");
+            }
+            demand.setRejectionReason(rejectionReason);
+            demand.setStatus(newStatus);
+
+        } else {
+            // Any other (current, newStatus) pair is illegal (T-05-06)
             throw new IllegalStatusTransitionException(
                     String.format("Illegal transition: %s → %s", current, newStatus));
         }
 
-        demand.setStatus(newStatus);
-
-        // Notification in same transaction as status change (NOTIF-02, DEMANDE-09)
-        createStatusChangeNotification(demand);
+        // Notification in same transaction as status change (NOTIF-02, APPROBATION-04, DEMANDE-09)
+        createStatusChangeNotification(demand, rejectionReason);
 
         return demandeCreditMapper.toResponse(demand);
     }
@@ -280,19 +343,34 @@ public class DemandeCreditService {
      * Create and persist a Notification for the request's client.
      *
      * Called from changeStatus() — shares the same @Transactional scope so that
-     * if the status change rolls back, this notification also rolls back (NOTIF-02).
+     * if the status change rolls back, this notification also rolls back (NOTIF-02, APPROBATION-04).
      *
-     * Message wording follows the decision note in CONTEXT.md §Claude's Discretion:
-     * "Votre demande #[id] est passée au statut [newStatus]."
+     * Message wording by final status (D-12 for VALIDEE, D-04 for REFUSEE, generic otherwise):
+     *  - VALIDEE:  "Votre demande #[id] a été approuvée. Votre crédit est actif." (D-12)
+     *  - REFUSEE:  "Votre demande #[id] a été refusée. Motif : [reason]." (D-04)
+     *  - Other:    "Votre demande #[id] est passée au statut [status]." (Phase 4 generic wording)
      *
-     * @param demand the request whose status was just changed (demand.getClient() is the recipient)
+     * @param demand          the request whose status was just changed
+     * @param rejectionReason the rejection reason (non-null only when demand.getStatus() == REFUSEE)
      */
-    private void createStatusChangeNotification(DemandeCredit demand) {
+    private void createStatusChangeNotification(DemandeCredit demand, String rejectionReason) {
         Notification notification = new Notification();
         notification.setRecipient(demand.getClient()); // Client extends Utilisateur — assignable
-        notification.setMessage(String.format(
-                "Votre demande #%d est passée au statut %s.",
-                demand.getId(), demand.getStatus().name()));
+
+        String message;
+        if (demand.getStatus() == DemandeCredit.Status.VALIDEE) {
+            message = String.format(
+                    "Votre demande #%d a été approuvée. Votre crédit est actif.", demand.getId());
+        } else if (demand.getStatus() == DemandeCredit.Status.REFUSEE) {
+            message = String.format(
+                    "Votre demande #%d a été refusée. Motif : %s.", demand.getId(), rejectionReason);
+        } else {
+            message = String.format(
+                    "Votre demande #%d est passée au statut %s.",
+                    demand.getId(), demand.getStatus().name());
+        }
+
+        notification.setMessage(message);
         notification.setType("STATUS_CHANGE");
         notification.setRead(false);
         notificationRepository.save(notification);
