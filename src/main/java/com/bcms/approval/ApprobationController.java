@@ -32,9 +32,9 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * No try/catch — all exceptions propagate to GlobalExceptionHandler:
  *  ResourceNotFoundException          → 404
- *  UnprocessableEntityException       → 422 (blank rejection reason, illegal transition)
+ *  UnprocessableEntityException       → 422 (blank/absent rejection reason, illegal transition)
  *  IllegalStatusTransitionException   → 422 (double approval, wrong source status)
- *  MethodArgumentNotValidException    → 400 (@NotBlank on RejectRequest.reason)
+ *  MethodArgumentNotValidException    → 400 (@Size on RejectRequest.reason — over-length only)
  *  AccessDeniedException              → 403 (@PreAuthorize failure)
  *
  * Constructor injection only — no @Autowired field injection (CLAUDE.md).
@@ -72,9 +72,10 @@ public class ApprobationController {
     /**
      * Reject an EN_ANALYSE loan request with a mandatory advisor-provided reason (APPROBATION-03).
      *
-     * The reason is validated at two layers:
-     *  1. @NotBlank on RejectRequest.reason → HTTP 400 if body is malformed or reason is blank
-     *  2. Service-layer isBlank() guard → HTTP 422 UnprocessableEntityException (defense in depth, T-05-05)
+     * Presence of the reason is enforced solely at the service layer: a null or blank reason
+     * reaches DemandeCreditService.changeStatus(), which throws UnprocessableEntityException →
+     * HTTP 422 (T-05-05). RejectRequest.reason's @Size(max = 2000) only bounds length — an
+     * over-length reason still fails Bean Validation and returns HTTP 400 (TECH-01).
      *
      * @param advisor the authenticated advisor (from JWT; safe because ROLE_CHARGE guard)
      * @param id      the loan request ID (untrusted path parameter)
