@@ -24,9 +24,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -222,5 +227,34 @@ class PaiementServiceTest {
         assertThat(echeance.getStatus()).isEqualTo(Echeance.Status.PAYEE);
         verify(paiementRepository).save(any(Paiement.class));
         verify(notificationRepository).save(any(Notification.class));
+    }
+
+    @Test
+    void getMyPayments_returnsPaginatedPayments() {
+        Long clientId = 42L;
+        PageRequest pageable = PageRequest.of(0, 20);
+
+        Paiement paiement = new Paiement();
+        paiement.setId(1001L);
+        paiement.setAmount(new BigDecimal("15000.00"));
+        paiement.setPaymentMethod("VIREMENT");
+
+        Page<Paiement> paymentPage = new PageImpl<>(List.of(paiement), pageable, 1);
+        when(paiementRepository.findByClientId(clientId, pageable)).thenReturn(paymentPage);
+
+        PaymentResponse mockResponse = PaymentResponse.builder()
+                .id(1001L)
+                .amount(new BigDecimal("15000.00"))
+                .paymentMethod("VIREMENT")
+                .build();
+        when(paiementMapper.toResponse(paiement)).thenReturn(mockResponse);
+
+        Page<PaymentResponse> result = paiementService.getMyPayments(clientId, pageable);
+
+        assertThat(result).isNotNull();
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        assertThat(result.getContent()).hasSize(1);
+        assertThat(result.getContent().get(0).getId()).isEqualTo(1001L);
+        verify(paiementRepository).findByClientId(clientId, pageable);
     }
 }

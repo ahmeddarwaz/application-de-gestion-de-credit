@@ -14,6 +14,8 @@ import com.bcms.payment.dto.PaymentResponse;
 import com.bcms.payment.mapper.PaiementMapper;
 import com.bcms.payment.repository.PaiementRepository;
 import com.bcms.repayment.EcheanceRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -80,6 +82,12 @@ public class PaiementService {
         createPaymentNotification(echeance, savedPayment);
 
         return paiementMapper.toResponse(savedPayment);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<PaymentResponse> getMyPayments(Long clientId, Pageable pageable) {
+        return paiementRepository.findByClientId(clientId, pageable)
+                .map(paiementMapper::toResponse);
     }
 
     private void createPaymentNotification(Echeance echeance, Paiement paiement) {

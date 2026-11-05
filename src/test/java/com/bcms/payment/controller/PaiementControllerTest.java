@@ -23,14 +23,19 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -149,5 +154,50 @@ class PaiementControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(content().contentTypeCompatibleWith(
                         MediaType.parseMediaType("application/problem+json")));
+    }
+
+    @Test
+    void getMyPayments_clientRole_returns200() throws Exception {
+        Client client = buildClient();
+
+        PaymentResponse response = PaymentResponse.builder()
+                .id(1L)
+                .installmentId(10L)
+                .sequenceNumber(1)
+                .creditId(100L)
+                .amount(new BigDecimal("15000.00"))
+                .paymentDate(OffsetDateTime.of(2026, 12, 1, 10, 0, 0, 0, ZoneOffset.UTC))
+                .paymentMethod("VIREMENT")
+                .advisorId(7L)
+                .advisorName("advisor@bcms.test")
+                .build();
+
+        given(paiementService.getMyPayments(eq(42L), any(Pageable.class)))
+                .willReturn(new PageImpl<>(List.of(response)));
+
+        mockMvc.perform(get("/api/v1/payments/my-payments")
+                        .with(user(client)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].id").value(1L))
+                .andExpect(jsonPath("$.content[0].installmentId").value(10L))
+                .andExpect(jsonPath("$.content[0].amount").value(15000.00))
+                .andExpect(jsonPath("$.content[0].paymentMethod").value("VIREMENT"));
+    }
+
+    @Test
+    void getMyPayments_advisorRole_returns403() throws Exception {
+        ChargeClientele advisor = buildAdvisor();
+
+        mockMvc.perform(get("/api/v1/payments/my-payments")
+                        .with(user(advisor)))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(
+                        MediaType.parseMediaType("application/problem+json")));
+    }
+
+    @Test
+    void getMyPayments_unauthenticated_returns401() throws Exception {
+        mockMvc.perform(get("/api/v1/payments/my-payments"))
+                .andExpect(status().isUnauthorized());
     }
 }
