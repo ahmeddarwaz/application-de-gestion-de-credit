@@ -1,8 +1,12 @@
 package com.bcms.payment.service;
 
 import com.bcms.advisor.ChargeClienteleRepository;
+import com.bcms.entity.ChargeClientele;
 import com.bcms.entity.Echeance;
 import com.bcms.entity.Rappel;
+import com.bcms.exception.ResourceNotFoundException;
+import com.bcms.exception.UnprocessableEntityException;
+import com.bcms.payment.dto.CreateReminderRequest;
 import com.bcms.payment.dto.OverdueInstallmentResponse;
 import com.bcms.payment.dto.ReminderResponse;
 import com.bcms.payment.mapper.RappelMapper;
@@ -79,5 +83,30 @@ public class RappelService {
                     .reminders(remindersByEcheanceId.getOrDefault(e.getId(), List.of()))
                     .build();
         });
+    }
+
+    @Transactional
+    public ReminderResponse createReminder(Long advisorId, Long installmentId, CreateReminderRequest req) {
+        Echeance echeance = echeanceRepository.findById(installmentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Installment not found: " + installmentId));
+
+        // 404-not-403 anti-enumeration check
+        if (!echeance.getEcheancier().getCredit().getDemandeCredit().getClient()
+                .getChargeClientele().getId().equals(advisorId)) {
+            throw new ResourceNotFoundException("Installment not found: " + installmentId);
+        }
+
+        if (echeance.getStatus() != Echeance.Status.EN_RETARD) {
+            throw new UnprocessableEntityException("Cannot create reminder on non-overdue installment");
+        }
+
+        ChargeClientele advisor = chargeClienteleRepository.getReferenceById(advisorId);
+        Rappel rappel = new Rappel();
+        rappel.setEcheance(echeance);
+        rappel.setNote(req.getNote());
+        rappel.setChargeClientele(advisor);
+
+        Rappel saved = rappelRepository.save(rappel);
+        return rappelMapper.toResponse(saved);
     }
 }

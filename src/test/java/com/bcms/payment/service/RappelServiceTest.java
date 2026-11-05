@@ -8,6 +8,9 @@ import com.bcms.entity.DemandeCredit;
 import com.bcms.entity.Echeance;
 import com.bcms.entity.Echeancier;
 import com.bcms.entity.Rappel;
+import com.bcms.exception.ResourceNotFoundException;
+import com.bcms.exception.UnprocessableEntityException;
+import com.bcms.payment.dto.CreateReminderRequest;
 import com.bcms.payment.dto.OverdueInstallmentResponse;
 import com.bcms.payment.dto.ReminderResponse;
 import com.bcms.payment.mapper.RappelMapper;
@@ -15,6 +18,7 @@ import com.bcms.payment.repository.RappelRepository;
 import com.bcms.repayment.EcheanceRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -30,8 +34,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -162,5 +168,145 @@ class RappelServiceTest {
         assertThat(result).isNotNull();
         assertThat(result.getContent()).isEmpty();
         verify(rappelRepository, never()).findByEcheanceIdInOrderByCreatedAtDesc(any());
+    }
+
+    @Test
+    void createReminder_onOverdueInstallment_savesRappel() {
+        Long advisorId = 7L;
+        Long installmentId = 1001L;
+
+        ChargeClientele advisor = new ChargeClientele();
+        advisor.setId(advisorId);
+        advisor.setEmail("advisor@bcms.test");
+
+        Client client = new Client();
+        client.setId(42L);
+        client.setChargeClientele(advisor);
+
+        DemandeCredit demande = new DemandeCredit();
+        demande.setClient(client);
+
+        Credit credit = new Credit();
+        credit.setDemandeCredit(demande);
+
+        Echeancier echeancier = new Echeancier();
+        echeancier.setCredit(credit);
+
+        Echeance echeance = new Echeance();
+        echeance.setId(installmentId);
+        echeance.setEcheancier(echeancier);
+        echeance.setStatus(Echeance.Status.EN_RETARD);
+
+        when(echeanceRepository.findById(installmentId)).thenReturn(Optional.of(echeance));
+        when(chargeClienteleRepository.getReferenceById(advisorId)).thenReturn(advisor);
+
+        CreateReminderRequest request = new CreateReminderRequest();
+        request.setNote("Sent formal notice");
+
+        Rappel savedRappel = new Rappel();
+        savedRappel.setId(88L);
+        savedRappel.setEcheance(echeance);
+        savedRappel.setNote("Sent formal notice");
+        savedRappel.setChargeClientele(advisor);
+
+        when(rappelRepository.save(any(Rappel.class))).thenReturn(savedRappel);
+
+        ReminderResponse reminderResp = ReminderResponse.builder()
+                .id(88L)
+                .installmentId(installmentId)
+                .note("Sent formal notice")
+                .advisorId(advisorId)
+                .build();
+        when(rappelMapper.toResponse(savedRappel)).thenReturn(reminderResp);
+
+        ReminderResponse response = rappelService.createReminder(advisorId, installmentId, request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.getId()).isEqualTo(88L);
+        assertThat(response.getNote()).isEqualTo("Sent formal notice");
+
+        ArgumentCaptor<Rappel> captor = ArgumentCaptor.forClass(Rappel.class);
+        verify(rappelRepository).save(captor.capture());
+        Rappel captured = captor.getValue();
+        assertThat(captured.getEcheance()).isEqualTo(echeance);
+        assertThat(captured.getNote()).isEqualTo("Sent formal notice");
+        assertThat(captured.getChargeClientele()).isEqualTo(advisor);
+    }
+
+    @Test
+    void createReminder_outOfPortfolio_throws404() {
+        Long advisorId = 7L;
+        Long otherAdvisorId = 99L;
+        Long installmentId = 1001L;
+
+        ChargeClientele otherAdvisor = new ChargeClientele();
+        otherAdvisor.setId(otherAdvisorId);
+
+        Client client = new Client();
+        client.setId(42L);
+        client.setChargeClientele(otherAdvisor);
+
+        DemandeCredit demande = new DemandeCredit();
+        demande.setClient(client);
+
+        Credit credit = new Credit();
+        credit.setDemandeCredit(demande);
+
+        Echeancier echeancier = new Echeancier();
+        echeancier.setCredit(credit);
+
+        Echeance echeance = new Echeance();
+        echeance.setId(installmentId);
+        echeance.setEcheancier(echeancier);
+        echeance.setStatus(Echeance.Status.EN_RETARD);
+
+        when(echeanceRepository.findById(installmentId)).thenReturn(Optional.of(echeance));
+
+        CreateReminderRequest request = new CreateReminderRequest();
+        request.setNote("Should fail");
+
+        assertThatThrownBy(() -> rappelService.createReminder(advisorId, installmentId, request))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining("Installment not found: " + installmentId);
+
+        verify(rappelRepository, never()).save(any());
+    }
+
+    @Test
+    void createReminder_nonOverdueInstallment_throws422() {
+        Long advisorId = 7L;
+        Long installmentId = 1001L;
+
+        ChargeClientele advisor = new ChargeClientele();
+        advisor.setId(advisorId);
+
+        Client client = new Client();
+        client.setId(42L);
+        client.setChargeClientele(advisor);
+
+        DemandeCredit demande = new DemandeCredit();
+        demande.setClient(client);
+
+        Credit credit = new Credit();
+        credit.setDemandeCredit(demande);
+
+        Echeancier echeancier = new Echeancier();
+        echeancier.setCredit(credit);
+
+        Echeance echeance = new Echeance();
+        echeance.setId(installmentId);
+        echeance.setEcheancier(echeancier);
+        echeance.setStatus(Echeance.Status.EN_ATTENTE);
+
+        when(echeanceRepository.findById(installmentId)).thenReturn(Optional.of(echeance));
+
+        CreateReminderRequest request = new CreateReminderRequest();
+        request.setNote("Should fail non-overdue");
+
+        assertThatThrownBy(() -> rappelService.createReminder(advisorId, installmentId, request))
+                .isInstanceOf(UnprocessableEntityException.class)
+                .hasMessageContaining("Cannot create reminder on non-overdue installment");
+
+        verify(rappelRepository, never()).save(any());
     }
 }
